@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="zh-Hant"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#2563eb"><title>我的台股管理</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--tx:#1b1f24;--mu:#6b7280;--bd:#e3e6ea;--ac:#2563eb;--up:#d92d20;--dn:#0a8f4e;--wa:#b7791f}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1216;--card:#181c22;--tx:#e8eaed;--mu:#9aa3af;--bd:#2a3039;--ac:#6ea0ff;--up:#ff6b5e;--dn:#3ccf88;--wa:#e0b052}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:14px/1.5 system-ui,-apple-system,"PingFang TC","Microsoft JhengHei",sans-serif;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+main{max-width:1100px;margin:0 auto;padding:12px 12px 60px}
+nav{position:sticky;top:0;z-index:5;background:var(--bg);display:flex;gap:6px;overflow-x:auto;padding:8px 12px;border-bottom:1px solid var(--bd)}
+nav button{flex:none;border:1px solid var(--bd);background:var(--card);color:var(--tx);border-radius:18px;padding:6px 14px;font:inherit;cursor:pointer}nav button.on{background:var(--ac);color:#fff;border-color:var(--ac)}
+.g{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:10px 0}
+.c{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:12px;margin:10px 0}.g .c{margin:0}
+.k{color:var(--mu);font-size:12px}.v{font-size:20px;font-weight:700}.n{color:var(--mu);font-size:12px}h3{margin:2px 0 8px;font-size:15px}
+.w{overflow-x:auto}table{border-collapse:collapse;width:100%;white-space:nowrap}th,td{padding:6px 8px;border-bottom:1px solid var(--bd);text-align:right}
+th:first-child,td:first-child,.l{text-align:left}th{color:var(--mu);font-weight:500;font-size:12px}tr.cl{cursor:pointer}
+.up{color:var(--up)}.dn{color:var(--dn)}.wa{color:var(--wa)}.tag{display:inline-block;border:1px solid var(--bd);border-radius:10px;padding:1px 8px;font-size:12px;margin:2px}
+input,select,button.b{font:inherit;color:var(--tx);background:var(--card);border:1px solid var(--bd);border-radius:6px;padding:7px 9px;max-width:100%}
+button.b{background:var(--ac);color:#fff;border-color:var(--ac);cursor:pointer}
+#login{max-width:380px;margin:12vh auto;padding:0 16px}#login input{width:100%;margin:5px 0}.err{color:var(--up);white-space:pre-wrap}
+</style></head><body>
+<div id="login" hidden><div class="c"><h3>登入</h3>
+<input id="u" placeholder="Supabase 專案網址 https://xxxx.supabase.co"><input id="k" placeholder="Publishable key（公開金鑰，不是 secret key）">
+<input id="e" type="email" placeholder="Email" autocomplete="username"><input id="p" type="password" placeholder="密碼" autocomplete="current-password">
+<button class="b" onclick="login()">登入</button><p class="err" id="err"></p>
+<p class="n">網址與公開金鑰只存在這個瀏覽器，不會寫進程式碼。</p></div></div>
+<div id="app" hidden><nav id="nav"></nav><main id="m"></main></div>
+<script>
+const TABS=["總覽","我的庫存","個股診斷","AI 選股","交易警示","交易紀錄"];
+const LS=k=>{try{return JSON.parse(localStorage.getItem(k))}catch(e){return null}},SV=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
+let C=LS("cfg")||{},T=LS("tok"),S={tab:0,sel:null},D={h:[],pl:{},a:[],t:[]};
+const f0=x=>x==null?"-":Math.round(x).toLocaleString("en-US"),f2=x=>x==null?"-":(+x).toFixed(2),pc=x=>x==null?"-":(x>=0?"+":"")+(x*100).toFixed(1)+"%";
+const cl=x=>x>0?"up":x<0?"dn":"",esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const ac=a=>/停損/.test(a||"")?"wa":/減碼|停利/.test(a||"")?"wa":/續抱/.test(a||"")?"dn":"";
+async function api(path,opt={},retry=true){
+ const h={apikey:C.key,"Content-Type":"application/json",...(opt.headers||{})};if(T)h.Authorization="Bearer "+T.access_token;
+ const r=await fetch(C.url+path,{...opt,headers:h});
+ if((r.status==401||r.status==403)&&retry&&T&&T.refresh_token&&await refresh())return api(path,opt,false);
+ const t=await r.text();if(!r.ok)throw new Error(r.status+" "+t.slice(0,200));return t?JSON.parse(t):null}
+async function auth(body,grant){
+ const r=await fetch(C.url+"/auth/v1/token?grant_type="+grant,{method:"POST",headers:{apikey:C.key,"Content-Type":"application/json"},body:JSON.stringify(body)});
+ const j=await r.json();if(!r.ok)throw new Error(j.error_description||j.msg||r.status);return j}
+async function refresh(){try{T=await auth({refresh_token:T.refresh_token},"refresh_token");SV("tok",T);return true}catch(e){T=null;SV("tok",null);return false}}
+async function login(){
+ C={url:u.value.trim().replace(/\/+$/,""),key:k.value.trim()};err.textContent="";
+ try{T=await auth({email:e.value.trim(),password:p.value},"password");SV("cfg",C);SV("tok",T);start()}catch(x){err.textContent="登入失敗："+x.message}}
+function showLogin(){login_.hidden=false;app.hidden=true;u.value=C.url||"";k.value=C.key||""}
+const login_=document.getElementById("login"),app=document.getElementById("app");
+async function load(){
+ const[h,p,a,t]=await Promise.all([api("/rest/v1/holdings?select=*&order=code"),api("/rest/v1/plans?select=*&order=date.desc&limit=500"),
+  api("/rest/v1/alerts?select=*&order=ts.desc&limit=60"),api("/rest/v1/trades?select=*&order=date.desc&limit=200")]);
+ D.h=h;D.pl={};p.forEach(r=>{if(!D.pl[r.code])D.pl[r.code]=r});D.a=a;D.t=t;S.sel=S.sel||(h[0]&&h[0].code)}
+const rows=()=>D.h.map(x=>{const p=D.pl[x.code],px=p&&p.price,mv=px!=null?px*x.shares:null,ok=x.cost_total>0&&mv!=null;return{...x,p,px,mv,pnl:ok?mv-x.cost_total:null,ret:ok?mv/x.cost_total-1:null}});
+function vDash(){const R=rows(),mv=R.reduce((s,x)=>s+(x.mv||0),0),kn=R.filter(x=>x.pnl!=null),cost=kn.reduce((s,x)=>s+x.cost_total,0),pn=kn.reduce((s,x)=>s+x.pnl,0);
+ const cash=LS("cash")??Math.max(0,6e6-mv),cnt={};R.forEach(x=>{const a=x.p?x.p.action:"無資料";cnt[a]=(cnt[a]||0)+1});
+ const reg=(Object.values(D.pl)[0]||{}).regime||"未知",day=(Object.values(D.pl)[0]||{}).date||"";
+ return`<div class=g><div class=c><div class=k>總資產</div><div class=v>${f0(mv+cash)}</div></div><div class=c><div class=k>庫存市值（${R.length} 檔）</div><div class=v>${f0(mv)}</div></div>
+<div class=c><div class=k>未實現損益（成本已知者）</div><div class="v ${cl(pn)}">${f0(pn)}</div><div class=n>${cost?pc(pn/cost):""}</div></div>
+<div class=c><div class=k>現金比例</div><div class=v>${(cash/(mv+cash)*100).toFixed(1)}%</div><div class=n>現金 ${f0(cash)}</div></div></div>
+<div class=c><h3>大盤狀態：${esc(reg)}　<span class=n>資料日 ${esc(day)}</span></h3>${Object.entries(cnt).sort((a,b)=>b[1]-a[1]).map(([k,v])=>`<span class=tag>${esc(k)} ${v}</span>`).join("")}</div>
+<div class=c><h3>現金</h3><input id=cash type=number value="${Math.round(cash)}"> <button class=b onclick="SV('cash',+cash.value);go()">儲存</button> <span class=n>預設為 600 萬減庫存市值，請改成實際現金。</span></div>`}
+function vHold(){return`<div class="c w"><table><tr><th>股票<th>股數<th>可用<th>成本價<th>現價<th>市值<th>損益<th>報酬<th class=l>建議<th>防守<th>反彈<th>停利
+${rows().map(x=>`<tr class=cl onclick="S.sel='${esc(x.code)}';S.tab=2;go()"><td>${esc(x.code)} ${esc(x.name)}<td>${f0(x.shares)}<td>${f0(x.available_shares)}<td>${x.cost_price>0?f2(x.cost_price):"未提供"}<td>${f2(x.px)}<td>${f0(x.mv)}
+<td class="${cl(x.pnl)}">${f0(x.pnl)}<td class="${cl(x.ret)}">${pc(x.ret)}<td class="l ${ac(x.p&&x.p.action)}">${esc(x.p?x.p.action:"-")}<td>${f2(x.p&&x.p.stop)}<td>${f2(x.p&&x.p.rebound)}<td>${f2(x.p&&x.p.take_profit)}`).join("")}</table></div>
+<div class=n>點選任一檔查看診斷。「防守」是再跌破就該出場的價位；「反彈」是反彈時分批減碼的參考價。</div>`}
+async function vDiag(){const x=rows().find(r=>r.code==S.sel)||rows()[0];if(!x)return"<div class=c>沒有資料</div>";const p=x.p||{};
+ const[pr,ind]=await Promise.all([api(`/rest/v1/prices?select=date,close&code=eq.${encodeURIComponent(x.code)}&order=date.desc&limit=90`),api(`/rest/v1/indicators?select=*&code=eq.${encodeURIComponent(x.code)}&order=date.desc&limit=1`)]);
+ const i=ind[0]||{},cs=pr.map(r=>+r.close).reverse(),lv=[["停利",p.take_profit,"var(--up)"],["進場",p.entry,"var(--ac)"],["反彈",p.rebound,"var(--wa)"],["防守",p.stop,"var(--dn)"]].filter(a=>a[1]!=null);
+ const all=cs.concat(lv.map(a=>+a[1])),mn=Math.min(...all),mx=Math.max(...all),Y=v=>190-(v-mn)/((mx-mn)||1)*180,X=j=>10+j*(560/Math.max(cs.length-1,1));
+ const svg=cs.length>1?`<svg viewBox="0 0 600 200" width="100%"><polyline fill="none" stroke="var(--tx)" stroke-width="1.5" points="${cs.map((v,j)=>X(j)+","+Y(v)).join(" ")}"/>${lv.map(a=>`<line x1=10 x2=570 y1=${Y(a[1])} y2=${Y(a[1])} stroke="${a[2]}" stroke-dasharray="4 3"/><text x=572 y=${Y(a[1])+4} font-size=10 fill="${a[2]}">${a[0]} ${f2(a[1])}</text>`).join("")}</svg>`:"<span class=n>價格資料不足</span>";
+ return`<div class=c><select onchange="S.sel=this.value;go()">${D.h.map(r=>`<option value="${esc(r.code)}" ${r.code==x.code?"selected":""}>${esc(r.code)} ${esc(r.name)}</option>`).join("")}</select></div>
+<div class=g><div class=c><div class=k>現價／趨勢</div><div class=v>${f2(x.px)}</div><span class=tag>${esc(p.trend)}</span><span class=tag>大盤${esc(p.regime)}</span></div>
+<div class=c><div class=k>操作建議</div><div class="v ${ac(p.action)}" style="font-size:16px">${esc(p.action)}</div></div>
+<div class=c><div class=k>風險報酬比／相對大盤</div><div class=v>${f2(p.rr)}</div><div class=n>近 10 日 ${p.rs10==null?"-":pc(p.rs10)}</div></div></div>
+<div class=c><div class=n>${esc(p.reason)}</div></div>
+<div class=c><h3>價位（近 90 日收盤）</h3>${svg}<div class=n>${p.atr_capped?"近期波動極大，防守價與反彈價已設上下限。":""}${p.estimated?"歷史不足 20 日，價位為預設估算。":""}</div></div>
+<div class="c w"><h3>技術指標</h3><table><tr><th>MA5<th>MA20<th>MA60<th>RSI14<th>K<th>D<th>MACD 柱<th>ATR14<tr><td>${f2(i.ma5)}<td>${f2(i.ma20)}<td>${f2(i.ma60)}<td>${f2(i.rsi)}<td>${f2(i.k)}<td>${f2(i.d)}<td>${f2(i.macd_hist)}<td>${f2(i.atr)}</table></div>`}
+const vPick=()=>`<div class=c><h3>AI 每日選股</h3><p>這一塊還在開發中。需要全市場日線評分與 200 萬預算配置，會在下一期加入。</p></div>`;
+const vAlert=()=>`<div class="c w"><table><tr><th>時間<th>代號<th>類型<th class=l>內容${D.a.map(a=>`<tr><td>${esc((a.ts||"").slice(0,16).replace("T"," "))}<td>${esc(a.code)}<td>${esc(a.type)}<td class=l>${esc(a.message)}`).join("")||"<tr><td colspan=4>目前沒有警示"}</table></div>`;
+function vLog(){return`<div class=c><h3>新增紀錄</h3><input id=ld type=date> <input id=lc placeholder=代號 size=6> <select id=ls><option value=buy>買<option value=sell>賣</select> <input id=lp type=number step=0.01 placeholder=價格 style="width:90px"> <input id=lq type=number placeholder=股數 style="width:90px"> <input id=lt placeholder=策略 size=8 value=波段> <button class=b onclick="addL()">新增</button></div>
+<div class="c w"><table><tr><th>日期<th>代號<th>買賣<th>價格<th>股數<th>策略<th>${D.t.map(t=>`<tr><td>${esc(t.date)}<td>${esc(t.code)}<td>${t.side=="buy"?"買":"賣"}<td>${f2(t.price)}<td>${f0(t.shares)}<td>${esc(t.strategy)}<td><a href="#" onclick="delL(${t.id});return false">刪除</a>`).join("")}</table></div>`}
+async function addL(){if(!lc.value||!lp.value||!lq.value)return;
+ try{await api("/rest/v1/trades",{method:"POST",headers:{Prefer:"return=minimal"},body:JSON.stringify({date:ld.value||new Date().toISOString().slice(0,10),code:lc.value.trim(),side:ls.value,price:+lp.value,shares:+lq.value,strategy:lt.value||"其他"})});await load();go()}catch(x){alert("新增失敗："+x.message)}}
+async function delL(id){if(!confirm("刪除這筆紀錄？"))return;try{await api("/rest/v1/trades?id=eq."+id,{method:"DELETE"});await load();go()}catch(x){alert("刪除失敗："+x.message)}}
+const V=[vDash,vHold,vDiag,vPick,vAlert,vLog];
+async function go(){nav.innerHTML=TABS.map((t,i)=>`<button class="${i==S.tab?"on":""}" onclick="S.tab=${i};go()">${t}</button>`).join("")+`<button onclick="logout()">登出</button>`;
+ try{m.innerHTML=await V[S.tab]()}catch(x){m.innerHTML=`<div class=c><span class=err>讀取失敗：${esc(x.message)}</span><p class=n>若出現 permission denied，請確認已執行 migration_web.sql。</p></div>`}}
+function logout(){T=null;SV("tok",null);showLogin()}
+async function start(){login_.hidden=true;app.hidden=false;try{await load();go()}catch(x){if(/^40[13]/.test(x.message)&&!(T&&await refresh()))return showLogin();m.innerHTML=`<div class=c><span class=err>${esc(x.message)}</span></div>`;go()}}
+if(C.url&&C.key&&T)start();else showLogin();
+</script></body></html>

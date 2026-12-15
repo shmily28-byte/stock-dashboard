@@ -58,6 +58,8 @@ function vDash(){const R=rows(),mv=R.reduce((s,x)=>s+(x.mv||0),0),kn=R.filter(x=
 <div class=c><div class=k>未實現損益（成本已知者）</div><div class="v ${cl(pn)}">${f0(pn)}</div><div class=n>${cost?pc(pn/cost):""}</div></div>
 <div class=c><div class=k>現金比例</div><div class=v>${(cash/(mv+cash)*100).toFixed(1)}%</div><div class=n>現金 ${f0(cash)}</div></div></div>
 <div class=c><h3>大盤狀態：${esc(reg)}　<span class=n>資料日 ${esc(day)}</span></h3>${Object.entries(cnt).sort((a,b)=>b[1]-a[1]).map(([k,v])=>`<span class=tag>${esc(k)} ${v}</span>`).join("")}</div>
+<div class=c><h3>手動更新</h3><button class=b onclick="runNow()">立即更新（執行 run-daily）</button> <button class=b onclick="chk()">查看進度</button> <button class=b onclick="reload_()">重新整理資料</button><div class=n id=gst>約 1～3 分鐘完成；完成後按「重新整理資料」。盤後 16:30 以後更新最準，盤中執行取得的可能是前一交易日的收盤價。</div>
+<details><summary class=n>GitHub 設定（只存在這個瀏覽器）</summary><input id=go placeholder="GitHub 帳號" value="${esc((LS("gh")||{}).owner||"")}"> <input id=gr placeholder="儲存庫" value="${esc((LS("gh")||{}).repo||"stockbot")}"> <input id=gt type=password placeholder="Fine-grained token（只給 Actions 讀寫）" value="${esc((LS("gh")||{}).token||"")}"> <button class=b onclick="SV('gh',{owner:go.value.trim(),repo:gr.value.trim(),token:gt.value.trim()});gst.textContent='已儲存'">儲存</button></details></div>
 <div class=c><h3>現金</h3><input id=cash type=number value="${Math.round(cash)}"> <button class=b onclick="SV('cash',+cash.value);go()">儲存</button> <span class=n>預設為 600 萬減庫存市值，請改成實際現金。</span></div>`}
 function vHold(){return`<div class="c w"><table><tr><th>股票<th>股數<th>可用<th>成本價<th>現價<th>市值<th>損益<th>報酬<th class=l>建議<th>防守<th>反彈<th>停利
 ${rows().map(x=>`<tr class=cl onclick="S.sel='${esc(x.code)}';S.tab=2;go()"><td>${esc(x.code)} ${esc(x.name)}<td>${f0(x.shares)}<td>${f0(x.available_shares)}<td>${x.cost_price>0?f2(x.cost_price):"未提供"}<td>${f2(x.px)}<td>${f0(x.mv)}
@@ -75,7 +77,14 @@ async function vDiag(){const x=rows().find(r=>r.code==S.sel)||rows()[0];if(!x)re
 <div class=c><div class=n>${esc(p.reason)}</div></div>
 <div class=c><h3>價位（近 90 日收盤）</h3>${svg}<div class=n>${p.atr_capped?"近期波動極大，防守價與反彈價已設上下限。":""}${p.estimated?"歷史不足 20 日，價位為預設估算。":""}</div></div>
 <div class="c w"><h3>技術指標</h3><table><tr><th>MA5<th>MA20<th>MA60<th>RSI14<th>K<th>D<th>MACD 柱<th>ATR14<tr><td>${f2(i.ma5)}<td>${f2(i.ma20)}<td>${f2(i.ma60)}<td>${f2(i.rsi)}<td>${f2(i.k)}<td>${f2(i.d)}<td>${f2(i.macd_hist)}<td>${f2(i.atr)}</table></div>`}
-const vPick=()=>`<div class=c><h3>AI 每日選股</h3><p>這一塊還在開發中。需要全市場日線評分與 200 萬預算配置，會在下一期加入。</p></div>`;
+async function vPick(){
+ const[pk,st]=await Promise.all([api("/rest/v1/picks?select=*&order=date.desc,score.desc&limit=30"),api("/rest/v1/settings?select=value&key=eq.picks_summary")]);
+ let sm={};try{sm=JSON.parse(st[0].value)}catch(e){}
+ const d=pk[0]&&pk[0].date,L=pk.filter(x=>x.date==d),tot=L.reduce((s,x)=>s+(+x.amount||0),0);
+ const head=`<div class=c><h3>AI 每日選股</h3><div class=n>資料日 ${esc(sm.date||d||"-")}｜大盤 ${esc(sm.regime||"-")}｜掃描 ${sm.scanned??"-"} 檔｜通過 ${sm.passed??"-"} 檔｜本日可動用預算 ${f0(sm.budget)}</div></div>`;
+ if(!L.length)return head+`<div class=c>今天沒有符合條件的標的，建議保留現金觀望。大盤偏弱時只挑比大盤強的股票，且可動用預算會縮小；全市場歷史資料不足時候選也會較少。</div>`;
+ return head+`<div class="c w"><table><tr><th>股票<th>評分<th>建議進場<th>停損<th>停利<th>股數<th>金額<th class=l>理由${L.map(x=>`<tr><td>${esc(x.code)} ${esc(x.name)}<td>${x.score}/7<td>${f2(x.entry)}<td>${f2(x.stop)}<td>${f2(x.take_profit)}<td>${f0(x.shares)}<td>${f0(x.amount)}<td class=l>${esc(x.reason)}`).join("")}</table></div>
+<div class=n>合計 ${f0(tot)}。進場價是拉回到均線附近的參考價，不是追高價。僅為技術面輔助資訊，不是買賣建議。</div>`}
 const vAlert=()=>`<div class="c w"><table><tr><th>時間<th>代號<th>類型<th class=l>內容${D.a.map(a=>`<tr><td>${esc((a.ts||"").slice(0,16).replace("T"," "))}<td>${esc(a.code)}<td>${esc(a.type)}<td class=l>${esc(a.message)}`).join("")||"<tr><td colspan=4>目前沒有警示"}</table></div>`;
 function vLog(){return`<div class=c><h3>新增紀錄</h3><input id=ld type=date> <input id=lc placeholder=代號 size=6> <select id=ls><option value=buy>買<option value=sell>賣</select> <input id=lp type=number step=0.01 placeholder=價格 style="width:90px"> <input id=lq type=number placeholder=股數 style="width:90px"> <input id=lt placeholder=策略 size=8 value=波段> <button class=b onclick="addL()">新增</button></div>
 <div class="c w"><table><tr><th>日期<th>代號<th>買賣<th>價格<th>股數<th>策略<th>${D.t.map(t=>`<tr><td>${esc(t.date)}<td>${esc(t.code)}<td>${t.side=="buy"?"買":"賣"}<td>${f2(t.price)}<td>${f0(t.shares)}<td>${esc(t.strategy)}<td><a href="#" onclick="delL(${t.id});return false">刪除</a>`).join("")}</table></div>`}
@@ -85,6 +94,13 @@ async function delL(id){if(!confirm("刪除這筆紀錄？"))return;try{await ap
 const V=[vDash,vHold,vDiag,vPick,vAlert,vLog];
 async function go(){nav.innerHTML=TABS.map((t,i)=>`<button class="${i==S.tab?"on":""}" onclick="S.tab=${i};go()">${t}</button>`).join("")+`<button onclick="logout()">登出</button>`;
  try{m.innerHTML=await V[S.tab]()}catch(x){m.innerHTML=`<div class=c><span class=err>讀取失敗：${esc(x.message)}</span><p class=n>若出現 permission denied，請確認已執行 migration_web.sql。</p></div>`}}
+async function gh(path,opt={}){const g=LS("gh")||{};if(!g.token||!g.owner)throw new Error("請先填寫 GitHub 設定並儲存");
+ return fetch(`https://api.github.com/repos/${g.owner}/${g.repo||"stockbot"}${path}`,{...opt,headers:{Authorization:"Bearer "+g.token,Accept:"application/vnd.github+json","Content-Type":"application/json"}})}
+async function runNow(){try{const r=await gh("/actions/workflows/manual.yml/dispatches",{method:"POST",body:JSON.stringify({ref:"main",inputs:{task:"run-daily"}})});
+ gst.textContent=r.status==204?"已送出更新，請稍候 1～3 分鐘後按「查看進度」。":"送出失敗："+r.status+" "+(await r.text()).slice(0,150)}catch(x){gst.textContent=x.message}}
+async function chk(){try{const r=await gh("/actions/workflows/manual.yml/runs?per_page=1"),j=await r.json(),x=(j.workflow_runs||[])[0];
+ gst.textContent=x?`最近一次：${({queued:"排隊中",in_progress:"執行中",completed:x.conclusion=="success"?"完成":"失敗（"+x.conclusion+"）"})[x.status]||x.status}，${(x.created_at||"").slice(0,16).replace("T"," ")} UTC`:"沒有紀錄"}catch(x){gst.textContent=x.message}}
+async function reload_(){try{await load();go()}catch(x){gst.textContent="讀取失敗："+x.message}}
 function logout(){T=null;SV("tok",null);showLogin()}
 async function start(){login_.hidden=true;app.hidden=false;try{await load();go()}catch(x){if(/^40[13]/.test(x.message)&&!(T&&await refresh()))return showLogin();m.innerHTML=`<div class=c><span class=err>${esc(x.message)}</span></div>`;go()}}
 if(C.url&&C.key&&T)start();else showLogin();
